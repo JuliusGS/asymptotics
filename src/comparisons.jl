@@ -355,10 +355,8 @@ function phase_average_heatmaps(res; outdir=COMPARISON_FIGDIR)
                                       mc=:white, msc=:black, msw=0.5)
             if level in (:reduced_delta, :mr_series)
                 L = grid((ie, iS) -> res.Λ[ib, iv, iS, ie]^2)
-                for (thr, ls) in ((0.01, :dot), (1.0, :solid))
-                    X, Y = _threshold_edges(lS, res.epss, L, thr)
-                    plot!(a, X, Y; c=:white, lw=2, ls)
-                end
+                X, Y = _threshold_edges(lS, res.epss, L, 0.01)
+                plot!(a, X, Y; c=:white, lw=2, ls=:dot)
             end
             if level in (:delta_series, :mr_series)
                 M = grid((ie, iS) -> res.eμ[ib, iv, iS, ie])
@@ -367,7 +365,7 @@ function phase_average_heatmaps(res; outdir=COMPARISON_FIGDIR)
             end
             push!(plts, a)
         end
-        lnote = _lrm("white: ") * "\\Lambda^2=0.01\\ " * _lrm("(dotted), 1 (solid), ") *
+        lnote = _lrm("white: ") * "\\Lambda^2=0.01\\ " * _lrm("(dotted), ") *
                 "\\Lambda=|\\alpha|\\max_{X_0}\\mu(\\phi_0)^2/v_s"
         mnote = _lrm("red dashed: ") * "\\max_{X_0}e\\mu(\\phi_0)=1"
         note = level in (:mr_reduced, :mr_naive) ? "" : level == :reduced_delta ? lnote :
