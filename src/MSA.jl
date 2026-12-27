@@ -31,6 +31,8 @@ include("dynamics.jl")
 include("hamiltonian.jl")
 include("recover.jl")
 include("paths.jl")
+include("series.jl")
+include("comparisons.jl")
 include("figures.jl")
 
 # --- public API ---
@@ -39,7 +41,7 @@ export Params, update
 export maxey_riley!, maxey_riley_DDt!, fluid_settling!, sigma_omega!, slow_manifold_xz!,
        wave_averaged_drift!
 # Hamiltonian / slow manifold
-export amplitude, hamiltonian, xdot, eigendata,
+export amplitude, hamiltonian, xdot, eigendata, b_coordinates,
        hamiltonian_B3, projection, ham_trafo
 # lab-frame reconstruction from an isobar
 export recover_xzt, final_advection_distance, final_advection_distance_mr,
@@ -59,5 +61,10 @@ export mr_fs_isobar_figure, compare_full_fs_ham, b3_contours, xz_contours,
 export slaved_amplitude, xdot_slaved, hdot_drift, invert_isobar, slaved_isobar_xz,
        slaved_flow, integrate_slaved
 export plot_slaved_isobar
+# series representation (first order in δ, truncated at order P)
+export series_terms, series_path, series_mu0, series_paths_figure
+export b1_slow_distance_figure, slow_manifold_comparison_figure
+export method_path, series_lambda, comparison_paths_figure, COMPARISON_CASES, COMPARISON_STRESS_CASES, PANEL_CASES, rel_xerr, b_magnitude_figure, COMPARISON_LEVELS,
+       phase_average_sweep, write_sweep_csv, phase_average_heatmaps, make_comparison_figures
 
 end # module

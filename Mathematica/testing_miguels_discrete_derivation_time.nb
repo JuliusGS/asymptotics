@@ -1,0 +1,70 @@
+Notebook[{Cell["Parameters", "Section"], Cell["ClearAll[\"Global`*\"];\nSt = \
+0.1; eps = 0.33; b = 0.5; vS = 0.05; tmax = 200;\nkappa = (1 - I b St - b St \
+vS)/(1 - b);\nM = (1 - I St - St vS)/(eps (1 - b));\ndelta = -1;  (* B1 = -I \
+St N B3 B4 *)\nc = delta St/(Abs[kappa]^2 vS (1 - b));\nXc = Pi/2 - \
+Arg[kappa/M];          (* phi = X + Arg[kappa/M] = Pi/2 *)", "Input"], 
+  Cell["Maxey-Riley", "Section"], Cell["ux[x_, z_, t_] = Exp[z] Cos[x - \
+t];\nuz[x_, z_, t_] = Exp[z] Sin[x - t];\n(* Du/Dt along the particle: '=' \
+with symbolic x, z, so D is partial *)\nDux[x_, z_, t_, xd_, zd_] = D[ux[x, \
+z, t], t] + xd D[ux[x, z, t], x] + zd D[ux[x, z, t], z];\nDuz[x_, z_, t_, \
+xd_, zd_] = D[uz[x, z, t], t] + xd D[uz[x, z, t], x] + zd D[uz[x, z, t], \
+z];\n{mr, {mrPts}} = Reap@NDSolve[{\n    x''[t] == (eps ux[x[t], z[t], t] - \
+x'[t])/St + b eps Dux[x[t], z[t], t, x'[t], z'[t]],\n    z''[t] == (eps \
+uz[x[t], z[t], t] - z'[t] - vS)/St + b eps Duz[x[t], z[t], t, x'[t], \
+z'[t]],\n    x[0] == 0, z[0] == 0, x'[0] == eps, z'[0] == -vS,\n    \
+WhenEvent[Sin[x[t] - t - Xc] == 0, If[Cos[x[t] - t - Xc] > 0, Sow[{t, x[t] - \
+t, z[t]}]]]},\n   {x, z}, {t, 0, tmax}, MaxSteps -> Infinity, PrecisionGoal \
+-> 10, AccuracyGoal -> 10];\nmrPts = Select[mrPts, #[[1]] > 10 St &];  (* \
+crossings phi = Pi/2 - 2 Pi n: {t, X, z} *)", "Input"], 
+  Cell["Discrete recurrence R_n", "Section"], Cell["{Xref, zref} = mrPts[[1, \
+2 ;; 3]];\nR0 = Abs[kappa/M] Exp[zref];\nT[n_] := R0^2 Exp[c R0^2] Exp[-4 Pi \
+n vS];\nR[n_] := Sqrt[ProductLog[c T[n]]/c];   (* 2 Log R + c R^2 = Log T *)"\
+, "Input"], Cell["Back to (X_n, z_n)", "Section"], 
+  Cell["nmax = Length[mrPts] - 1;\nmodelPts = Table[{Xref - 2 Pi n, Log[R[n] \
+Abs[M/kappa]]}, {n, 0, nmax}];\nShow[\n ParametricPlot[Evaluate[{x[t] - t, \
+z[t]} /. mr], {t, 0, tmax}, PlotStyle -> LightGray, AspectRatio -> 1/2, \
+PlotRange -> All],\n ListPlot[{mrPts[[All, 2 ;; 3]], modelPts}, PlotStyle -> \
+{Red, Blue}, PlotMarkers -> {Automatic, Small}, PlotLegends -> {\"MR \
+crossings\", \"R_n\"}],\n AxesLabel -> {\"X\", \"z\"}]", "Input"], 
+  Cell["Time at the crossings", "Section"], Cell["k = delta St \
+Im[kappa]/Abs[kappa]^2;   (* phi' = -1 + R Cos[phi] + k R^2 *)\nphin[n_] := \
+Xref + Arg[kappa/M] - 2 Pi n;  (* unwrapped phase at crossing n *)\ntref = \
+mrPts[[1, 1]];\nxMR = mrPts[[All, 1]] + mrPts[[All, 2]];   (* x = X + t *)", 
+   "Input"], Cell["Method 1: quadrature along the Lambert-W level set", 
+   "Subsection"], Cell["(* level set Log R - vS phi - R Cos[phi] = h  =>  R = \
+Exp[h + vS phi - W(-Cos[phi] Exp[h + vS phi])] *)\nh[n_] := Log[R[n]] - vS \
+phin[n];\nRlev[phi_?NumericQ, hh_] := Exp[hh + vS phi - ProductLog[-Cos[phi] \
+Exp[hh + vS phi]]];\nintegrand1[phi_?NumericQ, n_] := Module[{hh, r},\n   hh \
+= h[n] + (h[n + 1] - h[n]) (phin[n] - phi)/(2 Pi);  (* h linear in phi over \
+the turn *)\n   r = Rlev[phi, hh];\n   1/(1 - r Cos[phi] - k r^2)];\ndt1[n_] \
+:= NIntegrate[integrand1[phi, n], {phi, phin[n] - 2 Pi, phin[n]}, \
+PrecisionGoal -> 10, AccuracyGoal -> 12];\nt1 = tref + \
+Prepend[Accumulate[Table[dt1[n], {n, 0, nmax - 1}]], 0];\nx1 = modelPts[[All, \
+1]] + t1;", "Input"], Cell["Method 2: closed form, small R (to R^2 and R^3)", 
+   "Subsection"], Cell["(* R = R_n e^(-vS s)(1 + R_n e^(-vS s) Sin[s]) + \
+O(R^3),  s = phi_n - phi;  1/(1-u) = 1 + u + u^2 *)\nJ0 = (1 - Exp[-4 Pi \
+vS])/(2 vS);\nJ1 = (1 - Exp[-2 Pi vS])/(1 + vS^2);\nJ2 = (1 - Exp[-4 Pi \
+vS])/(4 vS (1 + vS^2));\ndt2[n_] := 2 Pi + J1 R[n] + (2 J2 + k J0) \
+R[n]^2;\nt2 = tref + Prepend[Accumulate[Table[dt2[n], {n, 0, nmax - 1}]], \
+0];\nx2 = modelPts[[All, 1]] + t2;\n(* + O(R^3): needs the R^2 decay term in \
+R'/R = -vS + R Cos[phi] - a R^2 *)\na = -delta St Re[kappa]/Abs[kappa]^2;\nC3 \
+= -(6 vS + 2 Exp[6 Pi vS] vS (-3 - 4 k + 4 a vS) + (a + 9 k vS) (1 + vS^2) - \
+Exp[4 Pi vS] (a + k vS) (1 + 9 vS^2))/(2 Exp[6 Pi vS] vS (1 + vS^2) (1 + 9 \
+vS^2));\ndt3[n_] := dt2[n] + C3 R[n]^3;\nt3 = tref + \
+Prepend[Accumulate[Table[dt3[n], {n, 0, nmax - 1}]], 0];\nx3 = modelPts[[All, \
+1]] + t3;", "Input"], Cell["Plots", "Section"], 
+  Cell["zn = modelPts[[All, 2]];\npathPlot = Show[\n  \
+ParametricPlot[Evaluate[{x[t], z[t]} /. mr], {t, 0, tmax}, PlotStyle -> \
+LightGray, PlotRange -> All, AspectRatio -> 1],\n  ListPlot[{Transpose[{xMR, \
+mrPts[[All, 3]]}], Transpose[{x1, zn}], Transpose[{x2, zn}], Transpose[{x3, \
+zn}]},\n   PlotStyle -> {Red, Blue, Darker@Green, Orange}, PlotMarkers -> \
+{{\"\\[FilledCircle]\", 9}, {\"\\[EmptySquare]\", 12}, {\"\\[Times]\", 12}, \
+{\"+\", 12}},\n   PlotLegends -> {\"MR crossings\", \"method 1\", \"method 2: \
+R^2\", \"method 2: R^3\"}],\n  AxesLabel -> {\"x\", \"z\"}, PlotLabel -> \
+\"lab frame\", AspectRatio -> 1.3, ImageSize -> 420];\nerrPlot = ListPlot[{x1 \
+- xMR, x2 - xMR, x3 - xMR}, DataRange -> {0, nmax}, Joined -> True, \
+PlotMarkers -> Automatic,\n  PlotStyle -> {Blue, Darker@Green, Orange}, \
+PlotLegends -> {\"method 1\", \"method 2: R^2\", \"method 2: R^3\"}, \
+PlotRange -> All,\n  AxesLabel -> {\"n\", \"x_n - x_MR\"}, PlotLabel -> \"x \
+error at crossings\", ImageSize -> 480];\nRow[{pathPlot, errPlot}]", 
+   "Input"]}]

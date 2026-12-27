@@ -120,12 +120,21 @@ end
 
 
 """
-    slaved_amplitude(p::Params) -> ComplexF64
+    slaved_amplitude(p::Params; corrected=false) -> ComplexF64
 Constant `S = St(|A|² - b ε conj(A))` of the slaved (adiabatically-eliminated) model.
 The extra lab-frame term beyond the `B₁,₂=0` flow is `-i S e^{2z}`; `real(S) > 0` for
 `b < 1` is what breaks area preservation. `A = amplitude(p)`.
+
+`corrected=true` uses the quadratic invariant manifold instead of the adiabatic one:
+`B₁ = -i St N B₃B₄/(1 - 2 St v_s)` (from `λ₃ + λ₄ = -2v_s` in the invariance equation),
+which multiplies `S` by `1/(1 - 2 St v_s)`. Requires `2 St v_s < 1`.
 """
-slaved_amplitude(p::Params) = p.St*(abs2(amplitude(p)) - p.b*p.eps*conj(amplitude(p)))
+function slaved_amplitude(p::Params; corrected=false)
+    S = p.St*(abs2(amplitude(p)) - p.b*p.eps*conj(amplitude(p)))
+    corrected || return S
+    2p.St*p.vz < 1 || throw(DomainError(p.St*p.vz, "no slow manifold for 2 St v_s ≥ 1"))
+    return S/(1 - 2p.St*p.vz)
+end
 
 """
     xdot_slaved(p::Params) -> Function
@@ -230,13 +239,14 @@ function slaved_isobar_xz(p::Params; X0=0.0, z0=0.0,
 end
 
 """
-    slaved_flow(p::Params) -> Function
+    slaved_flow(p::Params; corrected=false) -> Function
 Full slaved wave-frame field `(Ẋ, ż)`,
 `Ẋ = -1 + eᶻ Re(A e^{iX}) + Sᵢ e^{2z}`, `ż = -vz + eᶻ Im(A e^{iX}) - Sᵣ e^{2z}`,
 i.e. the `B₁,₂=0` flow plus the drift `e^{2z}(Sᵢ, -Sᵣ)`. Returns `(X,z) -> (Ẋ, ż)`.
+`corrected=true`: invariant-manifold constant, see [`slaved_amplitude`](@ref).
 """
-function slaved_flow(p::Params)
-    A = amplitude(p); S = slaved_amplitude(p); vz = p.vz
+function slaved_flow(p::Params; corrected=false)
+    A = amplitude(p); S = slaved_amplitude(p; corrected); vz = p.vz
     Sr = real(S); Si = imag(S)
     return function (X, z)
         e = exp(z); e2 = exp(2z); w = A*exp(im*X)

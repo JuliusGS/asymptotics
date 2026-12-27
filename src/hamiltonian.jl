@@ -107,3 +107,24 @@ function ham_trafo(p::Params)
         return Hbar(B[1])
     end
 end
+
+"""
+    b_coordinates(p::Params, x, z, vx, vz, t; corrected=false) -> (; B1, B3, B1s, d)
+
+Eigen-coordinates of a lab-frame state (paper2.tex, "Transform to (B_j)"):
+`σ = e^{z-i(x-t)}`, `ω = ẋ - 1 + i ż - b ε e^{z+i(x-t)}`, `Ξ = Σ B_j v_j` with
+`v₃ = (0, M, 1, 0)`, `v₄ = (M̄, 0, 0, 1)`, so `B₃ = σ̄/M`, `B₄ = B̄₃` and
+`B₁ = ω + 1 + i v_s - B₃`. Also returns the slow value `B₁⁽ˢ⁾ = -i St N B₃ B₄`
+(`N = 1 + b ε M̄`) and `d = |B₁ - B₁⁽ˢ⁾|`. `corrected=true` divides `B₁⁽ˢ⁾` by
+`1 - 2 St v_s` (quadratic invariant manifold, see [`slaved_amplitude`](@ref)).
+"""
+function b_coordinates(p::Params, x, z, vx, vz, t; corrected=false)
+    M = eigendata(p).M
+    N = 1 + p.b*p.eps*conj(M)
+    σ = exp(z - im*(x - t))
+    ω = vx - 1 + im*vz - p.b*p.eps*exp(z + im*(x - t))
+    B3 = conj(σ)/M
+    B1 = ω + 1 + im*p.vz - B3
+    B1s = -im*p.St*N*abs2(B3)/(corrected ? 1 - 2p.St*p.vz : 1.0)
+    return (; B1, B3, B1s, d=abs(B1 - B1s))
+end

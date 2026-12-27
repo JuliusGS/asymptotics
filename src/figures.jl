@@ -62,7 +62,7 @@ function compare_full_fs_ham(p::Params; X0=0.0, z0=0.0, N=5000, outdir=DEFAULT_F
     rec = recover_xzt(p; X0=X0, z0=z0, Xspan=T, N=N)
     plt = plot(rec.x, rec.z, label="Naïve Hamiltonian", lw=2, color=:blue,
                xlabel=L"x", ylabel=L"z", size=(1000, 640),
-               title = latexstring("\\mathrm{St}=$(p.St),\\; b=$(p.b),\\; v_S=$(p.vz)"))
+               title = latexstring("\\mathrm{St}=$(p.St),\\; b=$(p.b),\\; v_s=$(p.vz)"))
     plot!(plt, [mr(s)[1] for s in mr.t], [mr(s)[2] for s in mr.t],
           label="Maxey—Riley", lw=3, color=:orange, alpha=0.6)
     if showfluidandsettling
@@ -458,6 +458,218 @@ function make_figures_comp_final_dist(p::Params; St_lo=0.01, St_hi=1.0, n=15,
     savefig(plt2, fn2); println("saved ", fn2)
 
     return (; Sts, d_fs, d_mr, d_rest, d_ham, d_froz, d_coup)
+end
+
+"""
+    series_paths_figure(P; cases=PANEL_CASES, radius=:lambert, zsink=4.0, outdir=DEFAULT_FIGDIR)
+
+Paths recovered from the order-`P` series (first order in δ, see `src/series.jl`) against
+the full Maxey–Riley equations and the reduced (slaved) ODE, one panel per release
+`(p, X0, z0)` in `cases`, each run until the particle reaches `z ≈ -zsink`. Panels with
+`e·μ(φ0) ≥ 1` (`μ = e^{H0 + v_s φ}`, the max of |ζ| over a cycle; it only decreases along the
+path, so its release value decides convergence) are drawn in red. Prints a table with `eμ(φ0)`
+and the max path errors `|Δ(x,z)|` at equal t, relative to the Maxey–Riley drift
+`|x_MR(t_end) - X0|`; titles give the relative error of the final x. Writes `figures/series_paths_P\$(P).svg` and returns the table rows.
+"""
+function series_paths_figure(P::Int; cases=PANEL_CASES, radius=:lambert, zsink=4.0,
+                             outdir=PANEL_FIGDIR)
+    rows = []; plts = []
+    println("e·μ(φ0) = e·e^{H0 + v_s φ0}: μ only decreases along the path (v_s > 0, φ decreasing),\n" *
+            "so the series converge on the whole path iff eμ(φ0) < 1.")
+    println(rpad("(St, eps, b, vS)  X0  z0", 34), lpad("eμ", 7), lpad("terms", 7),
+            lpad("rel err vs red", 15), lpad("rel err vs MR", 15), lpad("red vs MR", 12))
+    for (j, (p, X0, z0)) in enumerate(cases)
+        tend = (zsink + z0)/p.vz
+        red = reduced_reference(p, tend; X0, z0)
+        mr = mr_reference(p, tend; X0, z0)
+        tref = min(red.t[end], mr.t[end])          # an integration may stop early (blow-up)
+        tref < tend && @warn "reference integration stopped at t = $tref < $tend" p X0 z0
+        ts = range(0, tref, length=4000)
+        drift = abs(mr(tref)[1] - X0)              # errors are relative to the MR drift
+        e_rm = maximum(hypot(red(t)[1] - mr(t)[1], red(t)[2] - mr(t)[2]) for t in ts)/drift
+        eμ = ℯ*series_mu0(p; X0, z0)
+        ok = eμ < 1
+        sp = try
+            series_path(p, P; X0, z0, tend, radius)
+        catch err
+            err isa DomainError || rethrow()
+            nothing                       # Lambert W argument fell below -1/e
+        end
+        e_red = sp === nothing || isempty(sp.t) ? NaN : path_error(sp, red)/drift
+        e_mr  = sp === nothing || isempty(sp.t) ? NaN : path_error(sp, mr)/drift
+        tc = sp === nothing || isempty(sp.t) ? 0.0 : min(tref, sp.t[end])
+        rel = tc < 0.95tref ? NaN : rel_xerr(mr(tc)[1], _interp(sp, tc)[1], X0)
+        r4(x) = round(x, sigdigits=3)
+        println(rpad("($(p.St), $(p.eps), $(p.b), $(p.vz))  $(round(X0, digits=2))  $z0", 34),
+                lpad(r4(eμ), 7), lpad(sp === nothing ? "-" : string(length(sp.terms.tser)), 7),
+                lpad(r4(e_red), 15), lpad(r4(e_mr), 15), lpad(r4(e_rm), 12),
+                ok ? "" : "   <- eμ(φ0) ≥ 1, outside convergence")
+        push!(rows, (; p, X0, z0, eμ, ok, e_red, e_mr, e_rm, rel))
+
+        xr = [mr(t)[1] for t in ts]; zr = [mr(t)[2] for t in ts]
+        pad(v) = (lo = minimum(v); hi = maximum(v); d = 0.08*(hi - lo); (lo - d, hi + d))
+        ttl = _lt(_case_ltx(p, X0) * ",\\ z_0=$z0",
+                  "e\\mu(\\phi_0)=$(_lnum(eμ)),\\ \\mathcal{E}=$(_lnum(rel))")
+        a = plot(xlabel=L"x", ylabel=L"z", title=ttl, titlefontsize=10,
+                 legend=j == 1 ? :bottomleft : false,
+                 xlims=pad(xr), ylims=pad(zr); _bad_style(!ok)...)
+        plot!(a, xr, zr, color=:black, lw=2.5, label=_lt(_lrm("Maxey–Riley")))
+        plot!(a, [red(t)[1] for t in ts], [red(t)[2] for t in ts], color=:gray, lw=1.2,
+              ls=:dash, label=_lt(_lrm("collapsed ODE")))
+        if sp === nothing
+            annotate!(a, mean(pad(xr)), mean(pad(zr)), text(_lt(_lrm("series failed"), "(W_0\\ " * _lrm("argument") * "<-1/e)"), 9, :red))
+        else
+            plot!(a, sp.x, sp.z, color=:orange, lw=1, label=_lt("\\mathrm{series},\\ P=$P"))
+        end
+        push!(plts, a)
+    end
+    nc = 4; nr = cld(length(plts), nc)
+    plt = plot(plts..., layout=(nr, nc), size=(1600, 400nr), left_margin=5Plots.mm,
+               bottom_margin=4Plots.mm, legendfontsize=8,
+               plot_title=_lt(_lrm("series (") * "P=$P" * _lrm(") vs Maxey–Riley and the collapsed ODE") *
+                              "\\qquad (" * ERR_DEF * ";\\ " * _lrm("red: ") * "e\\mu(\\phi_0)\\geq1)"),
+               plot_titlefontsize=14)
+    mkpath(outdir)
+    fn = joinpath(outdir, "series_paths_P$(P)$(radius == :series ? "_Rseries" : "").svg")
+    savefig(plt, fn); println("saved ", fn)
+    return rows
+end
+
+"""
+    b1_slow_distance_figure(; params=unique(first.(PANEL_CASES)), X0s=(0, π/2, π, 3π/2), z0s=(0.0, -1.0), tend=40.0,
+                            outdir=DEFAULT_FIGDIR)
+
+Distance `d(t) = |B₁ - B₁⁽ˢ⁾|` of the full Maxey–Riley solution from the slow value
+`B₁⁽ˢ⁾ = -i St N B₃ B₄` (see [`b_coordinates`](@ref)), for releases at every `(X0, z0)` with
+five initial velocities (columns): slaved slow manifold (`B₁ = B₁⁽ˢ⁾`), Hamiltonian manifold
+(`B₁ = 0`), zero velocity, fluid velocity `ε u`, and fluid velocity plus settling
+`ε u - v_s e_z`. One row per parameter set; colour = `X0`, dashed = deeper `z0`. The dotted
+grey line is `|B₁⁽ˢ⁾|` along the slaved release from `(X0s[1], z0s[1])`, for scale; the
+dash-dotted line is `e^{-t/St}`. A cross marks a release whose integration stopped
+(particle thrown out of the water).
+`corrected=true` measures against the invariant-manifold value `B₁⁽ˢ⁾/(1 - 2 St v_s)` and
+releases the "slaved" column on that manifold. Writes `figures/b1_slow_distance[_corrected].svg`.
+"""
+function b1_slow_distance_figure(; corrected=false, params=unique(first.(PANEL_CASES)),
+                                 X0s=(0.0, π/2, π, 3π/2), z0s=(0.0, -1.0), tend=40.0,
+                                 outdir=PANEL_FIGDIR)
+    kinds = [("slaved slow manifold", :slaved), ("Hamiltonian manifold (B₁ = 0)", :ham),
+             ("zero velocity", :zero), ("fluid velocity εu", :fluid),
+             ("fluid velocity − v_s e_z", :fluidsettle)]
+    function v0(p, kind, X0, z0)
+        A = amplitude(p); w = exp(z0)*A*cis(X0)
+        kind == :slaved && (f = slaved_flow(p; corrected)(X0, z0); return (1 + f[1], f[2]))
+        kind == :ham && return (real(w), -p.vz + imag(w))
+        kind == :zero && return (0.0, 0.0)
+        u = p.eps*exp(z0) .* (cos(X0), sin(X0))
+        kind == :fluid && return u
+        return (u[1], u[2] - p.vz)
+    end
+    cols = [:royalblue, :darkorange, :seagreen, :crimson]
+    ts = range(0, tend, length=2000)
+    plts = []
+    for (ip, p) in enumerate(params), (ik, (name, kind)) in enumerate(kinds)
+        a = plot(yscale=:log10, xlabel=L"t", ylabel=ik == 1 ? L"|B_1 - B_1^{(s)}|" : "",
+                 title=(ik == 1 ? "St=$(p.St) ε=$(p.eps) b=$(p.b) v_s=$(p.vz)\n" : "\n") * name,
+                 titlefontsize=8, ylims=(1e-8, 1e1), legend=(ip == 1 && ik == 3) ? :topright : false,
+                 legendfontsize=6)
+        for (iX, X0) in enumerate(X0s), (iz, z0) in enumerate(z0s)
+            vx, vz = v0(p, kind, X0, z0)
+            sol = solve(ODEProblem(maxey_riley!, [X0, z0, vx, vz], (0.0, tend), p), Vern9();
+                        abstol=1e-12, reltol=1e-12)
+            tt = filter(t -> t <= sol.t[end], ts)     # integration stops if the particle blows up
+            d = [max(b_coordinates(p, sol(t)..., t; corrected).d, 1e-16) for t in tt]
+            c = cols[mod1(iX, length(cols))]
+            plot!(a, tt, d, color=c, ls=iz == 1 ? :solid : :dash, lw=1.2,
+                  label="X₀=$(round(X0, digits=2)), z₀=$z0")
+            if !SciMLBase.successful_retcode(sol)
+                scatter!(a, [tt[end]], [min(d[end], 5.0)], color=c, marker=:x, ms=6, msw=2, label="")
+                println("blow-up: St=$(p.St) b=$(p.b) $name  X0=$(round(X0, digits=2)) z0=$z0 at t=$(round(sol.t[end], digits=2))")
+            end
+        end
+        vx, vz = v0(p, :slaved, X0s[1], z0s[1])
+        sol = solve(ODEProblem(maxey_riley!, [X0s[1], z0s[1], vx, vz], (0.0, tend), p), Vern9();
+                    abstol=1e-12, reltol=1e-12)
+        plot!(a, ts, [abs(b_coordinates(p, sol(t)..., t).B1s) for t in ts], color=:gray, ls=:dot,
+              lw=1.5, label="|B₁⁽ˢ⁾| (scale)")
+        plot!(a, ts, exp.(-ts ./ p.St), color=:black, ls=:dashdot, lw=0.8, label="exp(−t/St)")
+        push!(plts, a)
+    end
+    plt = plot(plts..., layout=(length(params), length(kinds)), size=(1750, 380*length(params)),
+               left_margin=6Plots.mm, bottom_margin=5Plots.mm, top_margin=3Plots.mm)
+    mkpath(outdir)
+    fn = joinpath(outdir, "b1_slow_distance$(corrected ? "_corrected" : "").svg")
+    savefig(plt, fn); println("saved ", fn)
+    return plt
+end
+
+"""
+    slow_manifold_comparison_figure(; cases=PANEL_CASES, release=:zero, tstart=st -> 10st,
+                                    zsink=4.0, outdir=DEFAULT_FIGDIR)
+
+Old (adiabatic, `B₁ = -i St N B₃B₄`) vs new (invariant, `B₁ = -i St N B₃B₄/(1 - 2St v_s)`)
+reduced ODE against full Maxey–Riley. Maxey–Riley is released at `(X0, z0)` with velocity
+`release` (`:zero`, `:fluid`, `:old` or `:new` = on that slow manifold). Both reduced ODEs
+are started from Maxey–Riley's position at `t* = tstart(St)` (after the fast transient;
+`tstart = _ -> 0.0` starts them at the release) and run until `z ≈ -zsink`. Per case: the
+`(x, z)` paths and the error `|Δ(x, z)|` at equal `t`, relative to the Maxey–Riley drift
+`|x_MR(t_end) - X0|`; titles and the table give relative errors of the final x. Writes
+`figures/slow_manifold_comparison_<release>.svg` and returns the table rows.
+"""
+function slow_manifold_comparison_figure(; cases=PANEL_CASES, release=:zero,
+                                         tstart=st -> 10st, zsink=4.0, outdir=PANEL_FIGDIR)
+    rows = []; plts = []
+    println(rpad("(St, eps, b, vS)", 24), lpad("2St·vS", 8), lpad("t*", 6), lpad("max err old", 13),
+            lpad("max err new", 13), lpad("rel x_end old", 14), lpad("rel x_end new", 14))
+    for (j, (p, X0, z0)) in enumerate(cases)
+        tend = (zsink + z0)/p.vz
+        v = release == :zero  ? (0.0, 0.0) :
+            release == :fluid ? p.eps*exp(z0) .* (cos(X0), sin(X0)) :
+            release in (:old, :new) ? (f = slaved_flow(p; corrected=release == :new)(X0, z0);
+                                      (1 + f[1], f[2])) :
+            throw(ArgumentError("release must be :zero, :fluid, :old or :new"))
+        mr = solve(ODEProblem(maxey_riley!, [X0, z0, v[1], v[2]], (0.0, tend), p), Vern9();
+                   abstol=1e-11, reltol=1e-11, maxiters=10^8)
+        ts0 = tstart(p.St); u = mr(ts0)
+        old = reduced_reference(p, tend; X0=u[1] - ts0, z0=u[2], t0=ts0)
+        new = reduced_reference(p, tend; X0=u[1] - ts0, z0=u[2], t0=ts0, corrected=true)
+        te = min(mr.t[end], old.t[end], new.t[end])
+        ts = range(ts0, te, length=4000)
+        drift = abs(mr(te)[1] - X0)
+        err(sol) = [hypot(sol(t)[1] - mr(t)[1], sol(t)[2] - mr(t)[2])/drift for t in ts]
+        eo = err(old); en = err(new)
+        dxo = rel_xerr(mr(te)[1], old(te)[1], X0); dxn = rel_xerr(mr(te)[1], new(te)[1], X0)
+        r3(x) = round(x, sigdigits=3)
+        println(rpad("($(p.St), $(p.eps), $(p.b), $(p.vz))", 24), lpad(r3(2p.St*p.vz), 8),
+                lpad(r3(ts0), 6), lpad(r3(maximum(eo)), 13), lpad(r3(maximum(en)), 13),
+                lpad(r3(dxo), 14), lpad(r3(dxn), 14))
+        push!(rows, (; p, X0, z0, eo=maximum(eo), en=maximum(en), dxo, dxn))
+
+        X0l = X0 == 0 ? "" : "  X₀=$(round(X0, sigdigits=2))"
+        ttl = "St=$(p.St) ε=$(p.eps) b=$(p.b) v_s=$(p.vz)$X0l  (2St·v_s=$(r3(2p.St*p.vz)))\n" *
+              "rel. err x_end: old $(r3(dxo)), new $(r3(dxn))"
+        tf = range(0, te, length=6000)
+        a = plot(xlabel=L"x", ylabel=L"z", title=ttl, titlefontsize=8,
+                 legend=j == 1 ? :bottomleft : false, legendfontsize=6)
+        plot!(a, [mr(t)[1] for t in tf], [mr(t)[2] for t in tf], color=:black, lw=2.5, label="Maxey–Riley")
+        plot!(a, [old(t)[1] for t in ts], [old(t)[2] for t in ts], color=:royalblue, lw=1.2,
+              ls=:dash, label="old (adiabatic)")
+        plot!(a, [new(t)[1] for t in ts], [new(t)[2] for t in ts], color=:crimson, lw=1.0,
+              label="new (invariant)")
+        scatter!(a, [u[1]], [u[2]], color=:black, ms=3, label="start of reduced, t*")
+        b = plot(xlabel=L"t", ylabel=L"|\Delta(x,z)|/|x_{\rm end}-X_0|", yscale=:log10, title="relative error vs Maxey–Riley",
+                 titlefontsize=8, legend=j == 1 ? :bottomright : false, legendfontsize=6)
+        plot!(b, ts, max.(eo, 1e-12), color=:royalblue, lw=1.2, label="old")
+        plot!(b, ts, max.(en, 1e-12), color=:crimson, lw=1.2, label="new")
+        push!(plts, a, b)
+    end
+    nr = cld(length(plts), 4)
+    plt = plot(plts..., layout=(nr, 4), size=(1600, 340nr), left_margin=6Plots.mm,
+               bottom_margin=5Plots.mm)
+    mkpath(outdir)
+    fn = joinpath(outdir, "slow_manifold_comparison_$(release).svg")
+    savefig(plt, fn); println("saved ", fn)
+    return rows
 end
 
 # Canonical parameter sets that reproduce the paper figures. This is the single record of
